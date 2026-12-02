@@ -8,16 +8,10 @@
 
   "ekrany": {
     "test": [
-      { "nazwa": "1", "url": "https://www.youtube.com/watch?v=1l7wbZmdtys" },
-      { "nazwa": "2", "url": "https://www.youtube.com/watch?v=1l7wbZmdtys" },
-      { "nazwa": "2", "url": "https://www.youtube.com/watch?v=1l7wbZmdtys" },
-      { "nazwa": "3", "url": "https://www.youtube.com/watch?v=1l7wbZmdtys" }
-    ],
-    "hol": [
-      { "nazwa": "Okno 1", "url": "WKLEJ_LINK_YOUTUBE" },
-      { "nazwa": "Okno 2", "url": "WKLEJ_LINK_YOUTUBE" },
-      { "nazwa": "Okno 3", "url": "WKLEJ_LINK_YOUTUBE" },
-      { "nazwa": "Okno 4", "url": "WKLEJ_LINK_YOUTUBE" }
+      { "nazwa": "1", "url": "https://www.youtube.com/watch?v=HcrlHjeZl34" },
+      { "nazwa": "2", "url": "https://www.youtube.com/watch?v=HcrlHjeZl34" },
+      { "nazwa": "2", "url": "https://www.youtube.com/watch?v=HcrlHjeZl34" },
+      { "nazwa": "3", "url": "https://www.youtube.com/watch?v=HcrlHjeZl34" }
     ]
   }
 }
