@@ -1,0 +1,23 @@
+{
+  "domyslnyEkran": "test",
+  "dzwiekWSiatce": false,
+  "pauzujInneWPelnym": true,
+  "powrotDoSiatkiPoMin": 0,
+  "przeladujCoGodzin": 6,
+  "pokazPodpisy": true,
+
+  "ekrany": {
+    "test": [
+      { "nazwa": "Big Buck Bunny", "url": "https://www.youtube.com/watch?v=YE7VzlLtp-4" },
+      { "nazwa": "Sintel", "url": "https://www.youtube.com/watch?v=eRsGyueVLvQ" },
+      { "nazwa": "Lofi Girl (na żywo)", "url": "UCSJ4gkVC6NrvII8umztf0Ow" },
+      { "nazwa": "BBB loves CC", "url": "https://www.youtube.com/watch?v=4-Ddumty4mk" }
+    ],
+    "hol": [
+      { "nazwa": "Okno 1", "url": "WKLEJ_LINK_YOUTUBE" },
+      { "nazwa": "Okno 2", "url": "WKLEJ_LINK_YOUTUBE" },
+      { "nazwa": "Okno 3", "url": "WKLEJ_LINK_YOUTUBE" },
+      { "nazwa": "Okno 4", "url": "WKLEJ_LINK_YOUTUBE" }
+    ]
+  }
+}

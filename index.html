@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Multiview TV</title>
+<!--
+  MULTIVIEW TV – 2–9 okien YouTube na jednym telewizorze, obsługa pilotem.
+
+  Pilot:  strzałki     = wybór okna
+          OK           = pełny ekran wybranego okna / powrót do siatki
+          1–9          = od razu pełny ekran danego okna
+          0 lub Wstecz = powrót do siatki
+          W pełnym ekranie strzałki przełączają na kolejne okno.
+
+  Adres na telewizorze:  https://ADRES-STRONY/?tv=hol
+  (nazwa po ?tv= to klucz z sekcji "ekrany" w pliku ekrany.json;
+   bez ?tv= otwiera się ekran z "domyslnyEkran")
+
+  Szybki test bez konfiguracji (same ID filmów / kanałów UC…, po przecinku):
+          https://ADRES-STRONY/?v=ID1,ID2,ID3,ID4
+
+  Strona MUSI być otwierana przez http:// lub https:// (GitHub Pages, serwer
+  w sieci, NAS itp.). Otwarta jako plik (file://) YouTube pokaże błąd 153.
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none;
+    font-family: system-ui, Roboto, "Segoe UI", Arial, sans-serif; color: #fff; }
+  body.aktywny { cursor: auto; }
+  #siatka { position: fixed; top: 0; left: 0; right: 0; bottom: 0; display: grid; gap: 4px; background: #000; }
+  .kafel { position: relative; overflow: hidden; background: #0d0d0d; min-width: 0; min-height: 0; }
+  .kafel.pelny { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 10; }
+  .kafel iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+  .kafel .info { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 1; display: flex;
+    align-items: center; justify-content: center; text-align: center; padding: 1em; box-sizing: border-box;
+    background: #0d0d0d; color: #9a9a9a; font-size: clamp(14px, 1.5vw, 26px); line-height: 1.4; }
+  .kafel .klik { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 2; outline: none; }
+  body.aktywny .kafel.wybrany:not(.pelny) .klik { box-shadow: inset 0 0 0 6px #ffc400; }
+  .kafel .podpis { position: absolute; left: 12px; top: 10px; z-index: 3; pointer-events: none;
+    padding: 4px 10px; border-radius: 6px; background: rgba(0, 0, 0, .55); font-size: clamp(12px, 1.3vw, 22px); }
+  .kafel.pelny .podpis { display: none; }
+  #podpowiedz { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 20;
+    max-width: 90vw; background: rgba(0, 0, 0, .8); padding: 10px 20px; border-radius: 10px; text-align: center;
+    font-size: clamp(13px, 1.3vw, 22px); opacity: 0; transition: opacity .4s; pointer-events: none; }
+  #podpowiedz.widoczna { opacity: 1; }
+  #blad { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 50; display: none; align-items: center;
+    justify-content: center; text-align: center; padding: 5vw; box-sizing: border-box; background: #000;
+    font-size: clamp(16px, 2vw, 34px); line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="siatka"></div>
+<div id="podpowiedz"></div>
+<div id="blad"></div>
+<script>
+/* ===== Ustawienia domyślne – plik ekrany.json leżący obok ma pierwszeństwo ===== */
+var KONFIG = {
+  domyslnyEkran: "hol",
+  dzwiekWSiatce: false,       // true = w siatce słychać zaznaczone okno
+  pauzujInneWPelnym: true,    // w pełnym ekranie pozostałe okna stoją (odciąża słaby TV)
+  powrotDoSiatkiPoMin: 0,     // auto-powrót z pełnego ekranu po X min bez pilota (0 = wył.)
+  przeladujCoGodzin: 6,       // pełne odświeżenie strony co X godzin (0 = wył.)
+  pokazPodpisy: true,
+  ekrany: {
+    hol: [
+      { nazwa: "Okno 1", url: "" },
+      { nazwa: "Okno 2", url: "" },
+      { nazwa: "Okno 3", url: "" },
+      { nazwa: "Okno 4", url: "" }
+    ]
+  }
+};
+var PLIK_KONFIGU = "ekrany.json";   // "" = nie używaj pliku zewnętrznego
+var SPRAWDZAJ_KONFIG_CO_S = 120;    // jak często TV sprawdza, czy plik się zmienił
+
+(function () {
+  "use strict";
+
+  var siatka = document.getElementById("siatka");
+  var parametry = new URLSearchParams(location.search);
+  var cfg = KONFIG;
+  var kafle = [], wybrany = 0, pelny = -1, kolumny = 2, wierszy = 2;
+  var ostatniKonfig = null, czekaNaPrzeladowanie = false;
+  var timerAktywny = null, timerPowrot = null, timerApi = null;
+
+  var BLEDY = {
+    2: "Nieprawidłowy link",
+    5: "Błąd odtwarzacza",
+    100: "Film usunięty lub prywatny",
+    101: "Właściciel zablokował osadzanie",
+    150: "Właściciel zablokował osadzanie",
+    153: "YouTube nie dostał nagłówka Referer – otwórz stronę przez http(s)"
+  };
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function pokazBlad(html) {
+    var b = document.getElementById("blad");
+    b.innerHTML = "<div>" + html + "</div>";
+    b.style.display = "flex";
+  }
+
+  function podpowiedz(tekst, ms) {
+    var p = document.getElementById("podpowiedz");
+    p.textContent = tekst;
+    p.classList.add("widoczna");
+    clearTimeout(p._t);
+    p._t = setTimeout(function () { p.classList.remove("widoczna"); }, ms || 4000);
+  }
+
+  /* ---------- rozpoznawanie linków YouTube ---------- */
+  function parsuj(wejscie) {
+    var s = String(wejscie || "").trim(), m, u;
+    if (!s) return null;
+    if (/^UC[\w-]{22}$/.test(s)) return { typ: "kanal", id: s };
+    if (/^(PL|UU|OL|FL|RD)[\w-]{10,}$/.test(s)) return { typ: "lista", id: s };
+    if (/^[\w-]{11}$/.test(s)) return { typ: "film", id: s };
+    try { u = new URL(s); } catch (e) { return null; }
+    if (!/(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)$/.test(u.hostname)) return null;
+    var p = u.pathname, v = u.searchParams.get("v"), lista = u.searchParams.get("list"), kanal = u.searchParams.get("channel");
+    if (kanal && /^UC[\w-]{22}$/.test(kanal)) return { typ: "kanal", id: kanal };
+    if ((m = p.match(/^\/channel\/(UC[\w-]{22})/))) return { typ: "kanal", id: m[1] };
+    if (v && /^[\w-]{11}$/.test(v)) return { typ: "film", id: v, lista: lista };
+    if (/youtu\.be$/.test(u.hostname) && (m = p.match(/^\/([\w-]{11})(\/|$)/))) return { typ: "film", id: m[1], lista: lista };
+    if ((m = p.match(/^\/(?:live|shorts|embed|v)\/([\w-]{11})(\/|$)/)) && m[1] !== "live_stream" && m[1] !== "videoseries") {
+      return { typ: "film", id: m[1], lista: lista };
+    }
+    if (lista) return { typ: "lista", id: lista };
+    return null;
+  }
+
+  function zrodlo(z) {
+    var q = new URLSearchParams({
+      autoplay: "1", mute: "1", controls: "0", playsinline: "1", rel: "0",
+      iv_load_policy: "3", disablekb: "1", fs: "0", enablejsapi: "1", origin: location.origin
+    });
+    var sciezka;
+    if (z.typ === "kanal") { sciezka = "live_stream"; q.set("channel", z.id); }
+    else if (z.typ === "lista") { sciezka = "videoseries"; q.set("list", z.id); q.set("loop", "1"); }
+    else {
+      sciezka = z.id;
+      if (z.lista) q.set("list", z.lista); else q.set("playlist", z.id);   // playlist=ID → zapętlenie filmu
+      q.set("loop", "1");
+    }
+    return "https://www.youtube.com/embed/" + sciezka + "?" + q.toString();
+  }
+
+  /* ---------- konfiguracja ---------- */
+  function pobierzKonfig() {
+    if (!PLIK_KONFIGU) return Promise.resolve(null);
+    return fetch(PLIK_KONFIGU + "?t=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.text() : null; })
+      .catch(function () { return null; });
+  }
+
+  function przeladuj() {
+    if (pelny >= 0) { czekaNaPrzeladowanie = true; return; }
+    location.reload();
+  }
+
+  /* ---------- odtwarzacze ---------- */
+  function zbuduj(i) {
+    var k = kafle[i];
+    if (!k.zr) return;
+    clearTimeout(k.timerOdbudowy);
+    if (k.player) { try { k.player.destroy(); } catch (e) {} }
+    Array.prototype.forEach.call(k.el.querySelectorAll("iframe"), function (f) { f.remove(); });
+    k.player = null; k.gotowy = false; k.zle = 0; k.spauzowany = false;
+    k.info.textContent = "Ładowanie…";
+    k.info.style.display = "";
+
+    var f = document.createElement("iframe");
+    f.id = "yt" + i + "_" + Date.now();
+    f.src = zrodlo(k.zr);
+    f.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture");
+    f.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+    f.setAttribute("frameborder", "0");
+    f.tabIndex = -1;
+    k.el.insertBefore(f, k.klik);
+
+    k.player = new YT.Player(f.id, {
+      events: {
+        onReady: function () { k.gotowy = true; k.info.style.display = "none"; zastosuj(); },
+        onStateChange: function (e) { if (e.data === 1) { k.zle = 0; k.info.style.display = "none"; } },
+        onError: function (e) {
+          k.gotowy = false;
+          k.info.textContent = (BLEDY[e.data] || "Błąd odtwarzania") + " (kod " + e.data + "). Ponowna próba za 5 min.";
+          k.info.style.display = "";
+          clearTimeout(k.timerOdbudowy);
+          k.timerOdbudowy = setTimeout(function () { zbuduj(i); }, 5 * 60000);
+        }
+      }
+    });
+  }
+
+  function czyNaZywo(p) {
+    try { var d = p.getVideoData(); return !!(d && d.isLive); } catch (e) { return false; }
+  }
+
+  // Ustawia dźwięk i pauzy zgodnie z aktualnym widokiem.
+  function zastosuj() {
+    kafle.forEach(function (k, i) {
+      if (!k.gotowy) return;
+      var p = k.player;
+      var slychac = pelny === i || (pelny < 0 && cfg.dzwiekWSiatce && i === wybrany);
+      var graj = pelny < 0 || pelny === i || !cfg.pauzujInneWPelnym;
+      try {
+        if (slychac) { p.unMute(); p.setVolume(100); } else { p.mute(); }
+        var st = p.getPlayerState();
+        if (graj) {
+          if (k.spauzowany && czyNaZywo(p)) p.seekTo(p.getDuration(), true);   // wróć do „na żywo”
+          if (st !== 1 && st !== 3) p.playVideo();
+          k.spauzowany = false;
+        } else if (st === 1 || st === 3) {
+          p.pauseVideo();
+          k.spauzowany = true;
+        }
+      } catch (e) {}
+    });
+  }
+
+  /* ---------- nawigacja ---------- */
+  function wybierz(i, bezZastosuj) {
+    if (i < 0 || i >= kafle.length) return;
+    if (kafle[wybrany]) kafle[wybrany].el.classList.remove("wybrany");
+    wybrany = i;
+    kafle[i].el.classList.add("wybrany");
+    try { kafle[i].klik.focus({ preventScroll: true }); } catch (e) { kafle[i].klik.focus(); }
+    if (!bezZastosuj && cfg.dzwiekWSiatce) zastosuj();
+  }
+
+  function wejdzPelny(i) {
+    if (i < 0 || i >= kafle.length) return;
+    if (pelny >= 0) kafle[pelny].el.classList.remove("pelny");
+    wybierz(i, true);
+    pelny = i;
+    kafle[i].el.classList.add("pelny");
+    zastosuj();
+    podpowiedz(kafle[i].nazwa + "  ·  OK – powrót do siatki" + (kafle.length > 1 ? "  ·  ◀ ▶ – następne okno" : ""), 3500);
+    planujPowrot();
+  }
+
+  function wyjdzPelny() {
+    if (pelny < 0) return;
+    kafle[pelny].el.classList.remove("pelny");
+    pelny = -1;
+    clearTimeout(timerPowrot);
+    if (czekaNaPrzeladowanie) { location.reload(); return; }
+    zastosuj();
+  }
+
+  function przelaczPelny() { if (pelny >= 0) wyjdzPelny(); else wejdzPelny(wybrany); }
+
+  function ruch(dx, dy) {
+    var n = kafle.length;
+    if (pelny >= 0) {   // w pełnym ekranie: następne/poprzednie okno, z pominięciem pustych
+      var krok = dx || dy, j2 = pelny;
+      for (var t = 0; t < n; t++) { j2 = (j2 + krok + n) % n; if (kafle[j2].zr) break; }
+      wejdzPelny(j2);
+      return;
+    }
+    var r = Math.floor(wybrany / kolumny) + dy, c = (wybrany % kolumny) + dx;
+    if (c < 0 || c >= kolumny || r < 0 || r >= wierszy) return;
+    var j = r * kolumny + c;
+    if (j < n) wybierz(j);
+  }
+
+  function planujPowrot() {
+    clearTimeout(timerPowrot);
+    if (pelny >= 0 && cfg.powrotDoSiatkiPoMin > 0) {
+      timerPowrot = setTimeout(wyjdzPelny, cfg.powrotDoSiatkiPoMin * 60000);
+    }
+  }
+
+  function aktywnosc() {
+    document.body.classList.add("aktywny");
+    clearTimeout(timerAktywny);
+    timerAktywny = setTimeout(function () { document.body.classList.remove("aktywny"); }, 10000);
+    planujPowrot();
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (!kafle.length) return;
+    aktywnosc();
+    var k = e.key, c = e.keyCode, ok = true;
+    if (k === "ArrowLeft" || c === 37) ruch(-1, 0);
+    else if (k === "ArrowRight" || c === 39) ruch(1, 0);
+    else if (k === "ArrowUp" || c === 38) ruch(0, -1);
+    else if (k === "ArrowDown" || c === 40) ruch(0, 1);
+    else if (k === "Enter" || k === " " || c === 13 || c === 23) przelaczPelny();
+    else if (/^[1-9]$/.test(k)) wejdzPelny(+k - 1);
+    else if (k === "0") wyjdzPelny();
+    else if (k === "Escape" || k === "Backspace" || k === "GoBack" || k === "BrowserBack" ||
+             c === 27 || c === 8 || c === 4 || c === 166) {
+      if (pelny >= 0) wyjdzPelny(); else ok = false;
+    } else ok = false;
+    if (ok) e.preventDefault();
+  });
+  document.addEventListener("mousemove", aktywnosc);
+
+  // Gdyby fokus „uciekł” do okna YouTube, oddaj go stronie (inaczej pilot przestaje działać).
+  window.addEventListener("blur", function () {
+    setTimeout(function () {
+      var a = document.activeElement;
+      if (a && a.tagName === "IFRAME" && kafle[wybrany]) kafle[wybrany].klik.focus();
+    }, 50);
+  });
+
+  /* ---------- start ---------- */
+  function start() {
+    var nazwaTv = parametry.get("tv") || cfg.domyslnyEkran;
+    var lista;
+    if (parametry.get("v")) {
+      lista = parametry.get("v").split(",").map(function (s, i) { return { nazwa: "Okno " + (i + 1), url: s }; });
+    } else {
+      lista = cfg.ekrany && cfg.ekrany[nazwaTv];
+    }
+    if (!lista || !lista.length) {
+      pokazBlad("Nie ma ekranu „" + esc(nazwaTv) + "” w konfiguracji.<br>Dostępne: " +
+        (Object.keys(cfg.ekrany || {}).map(esc).join(", ") || "brak") +
+        "<br><br>Adres powinien wyglądać tak: …/?tv=NAZWA");
+      return;
+    }
+    lista = lista.slice(0, 9).map(function (x) { return typeof x === "string" ? { url: x } : x; });
+
+    var n = lista.length;
+    kolumny = n <= 1 ? 1 : n <= 4 ? 2 : 3;
+    wierszy = Math.ceil(n / kolumny);
+    siatka.style.gridTemplateColumns = "repeat(" + kolumny + ", 1fr)";
+    siatka.style.gridTemplateRows = "repeat(" + wierszy + ", 1fr)";
+
+    lista.forEach(function (poz, i) {
+      var el = document.createElement("div"); el.className = "kafel";
+      var info = document.createElement("div"); info.className = "info";
+      var klik = document.createElement("div"); klik.className = "klik"; klik.tabIndex = 0;
+      klik.addEventListener("click", function () { aktywnosc(); wybierz(i, true); przelaczPelny(); });
+      el.appendChild(info);
+      el.appendChild(klik);
+      var nazwa = poz.nazwa || "Okno " + (i + 1);
+      if (cfg.pokazPodpisy && poz.nazwa) {
+        var pd = document.createElement("div"); pd.className = "podpis"; pd.textContent = nazwa;
+        el.appendChild(pd);
+      }
+      siatka.appendChild(el);
+      var zr = parsuj(poz.url);
+      if (!zr) {
+        info.innerHTML = poz.url && !/^WKLEJ/i.test(poz.url)
+          ? "<div>Nie rozpoznano linku:<br>" + esc(poz.url) + "<br><small>Transmisja na żywo z kanału: podaj ID kanału (UC…)</small></div>"
+          : "<div>Brak linku – uzupełnij ekrany.json</div>";
+      } else {
+        info.textContent = "Ładowanie…";
+      }
+      kafle.push({ el: el, info: info, klik: klik, zr: zr, nazwa: nazwa, player: null, gotowy: false, zle: 0 });
+    });
+
+    wybierz(0, true);
+    aktywnosc();
+    podpowiedz("Pilot: strzałki – wybór okna  ·  OK – pełny ekran  ·  1–" + n + " – szybki wybór", 8000);
+
+    // API YouTube
+    window.onYouTubeIframeAPIReady = function () {
+      clearTimeout(timerApi);
+      kafle.forEach(function (k, i) { zbuduj(i); });
+    };
+    var s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    s.onerror = function () {
+      podpowiedz("Brak połączenia z YouTube – ponawiam za minutę…", 60000);
+      setTimeout(function () { location.reload(); }, 60000);
+    };
+    document.head.appendChild(s);
+    timerApi = setTimeout(function () { location.reload(); }, 90000);
+
+    // Strażnik: okno, które powinno grać, a stoi → wznów; po ~3 min bez skutku → zbuduj od nowa.
+    setInterval(function () {
+      kafle.forEach(function (k, i) {
+        if (!k.gotowy) return;
+        var powinien = pelny < 0 || pelny === i || !cfg.pauzujInneWPelnym;
+        if (!powinien) { k.zle = 0; return; }
+        var st;
+        try { st = k.player.getPlayerState(); } catch (e) { st = -1; }
+        if (st === 1 || st === 3) { k.zle = 0; return; }
+        k.zle++;
+        if (k.zle >= 6) zbuduj(i);
+        else { try { k.player.playVideo(); } catch (e) {} }
+      });
+    }, 30000);
+
+    // Nie wygaszaj ekranu (tam, gdzie przeglądarka to obsługuje).
+    function blokadaUspienia() {
+      if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(function () {});
+    }
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") blokadaUspienia();
+    });
+    blokadaUspienia();
+  }
+
+  if (location.protocol === "file:") {
+    pokazBlad("Ta strona musi być otwierana przez <b>http://</b> lub <b>https://</b><br>" +
+      "(np. z serwera w sieci firmowej, NAS-a albo GitHub Pages).<br>" +
+      "Otwarta jako plik – YouTube zablokuje odtwarzanie (błąd 153).");
+    return;
+  }
+
+  pobierzKonfig().then(function (t) {
+    if (t !== null) {
+      ostatniKonfig = t;
+      try { cfg = Object.assign({}, KONFIG, JSON.parse(t)); }
+      catch (e) { setTimeout(function () { podpowiedz("Błąd w pliku " + PLIK_KONFIGU + " – używam ustawień wbudowanych", 15000); }, 500); }
+    }
+
+    // Zmiana ekrany.json na serwerze → TV same się przeładują (także po poprawieniu błędu).
+    if (PLIK_KONFIGU) {
+      setInterval(function () {
+        pobierzKonfig().then(function (t) { if (t !== null && t !== ostatniKonfig) przeladuj(); });
+      }, SPRAWDZAJ_KONFIG_CO_S * 1000);
+    }
+    if (cfg.przeladujCoGodzin > 0) setTimeout(przeladuj, cfg.przeladujCoGodzin * 3600000);
+
+    start();
+  });
+})();
+</script>
+</body>
+</html>
