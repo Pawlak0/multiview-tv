@@ -8,10 +8,10 @@
 
   "ekrany": {
     "test": [
-      { "nazwa": "Big Buck Bunny", "url": "https://www.youtube.com/watch?v=YE7VzlLtp-4" },
-      { "nazwa": "Sintel", "url": "https://www.youtube.com/watch?v=eRsGyueVLvQ" },
-      { "nazwa": "Lofi Girl (na żywo)", "url": "UCSJ4gkVC6NrvII8umztf0Ow" },
-      { "nazwa": "BBB loves CC", "url": "https://www.youtube.com/watch?v=4-Ddumty4mk" }
+      { "nazwa": "1", "url": "https://www.youtube.com/watch?v=1l7wbZmdtys" },
+      { "nazwa": "2", "url": "https://www.youtube.com/watch?v=1l7wbZmdtys" },
+      { "nazwa": "2", "url": "https://www.youtube.com/watch?v=1l7wbZmdtys" },
+      { "nazwa": "3", "url": "https://www.youtube.com/watch?v=1l7wbZmdtys" }
     ],
     "hol": [
       { "nazwa": "Okno 1", "url": "WKLEJ_LINK_YOUTUBE" },
