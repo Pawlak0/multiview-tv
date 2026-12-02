@@ -1,13 +1,14 @@
 {
   "videos": [
-    "https://www.youtube.com/watch?v=Kh4KPXJIb5M",
-    "https://www.youtube.com/watch?v=Kh4KPXJIb5M",
-    "https://www.youtube.com/watch?v=Kh4KPXJIb5M",
-    "https://www.youtube.com/watch?v=Kh4KPXJIb5M"
+    "https://www.youtube.com/watch?v=HcrlHjeZ134",
+    "https://www.youtube.com/watch?v=HcrlHjeZ134",
+    "https://www.youtube.com/watch?v=HcrlHjeZ134"
   ],
 
+  "image": "image.jpg",
+  "imageFit": "contain",
+
   "audioInGrid": false,
-  "pauseOthersInFullscreen": true,
   "returnToGridAfterMin": 0,
   "reloadEveryHours": 6
 }
